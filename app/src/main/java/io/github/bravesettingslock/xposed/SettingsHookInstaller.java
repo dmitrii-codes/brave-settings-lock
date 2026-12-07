@@ -1,10 +1,18 @@
 package io.github.bravesettingslock.xposed;
 
 import android.app.Activity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.Set;
@@ -15,16 +23,17 @@ import io.github.bravesettingslock.ui.PasswordDialogs;
 import io.github.libxposed.api.XposedInterface;
 
 /**
- * Installs framework-level View & Activity hooks (BootClassLoader) so the module remains immune
- * to Chromium R8 obfuscation and Play Store feature splits.
+ * Installs framework-level View & Activity hooks (BootClassLoader) using structural Android
+ * framework View/ID checks rather than AndroidX/Material class names, so Chromium R8 obfuscation
+ * and Play Store feature splits never break row locking or Search bar removal.
  */
 public final class SettingsHookInstaller {
-    private static final String APP_BAR_LAYOUT_CLASS =
-            "com.google.android.material.appbar.AppBarLayout";
-    private static final String TOOLBAR_CLASS = "androidx.appcompat.widget.Toolbar";
+    private static final int ANDROID_LIST_CONTAINER_ID = 0x0102003f; // android.R.id.list_container
 
     private static final ThreadLocal<View> BYPASS_CLICK_VIEW = new ThreadLocal<>();
     private static final Set<View> HIDDEN_SEARCH_VIEWS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<View> OBSERVED_DECOR_VIEWS =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     private static volatile PasswordStore sStore;
@@ -38,6 +47,7 @@ public final class SettingsHookInstaller {
         hookPerformLongClick(api);
         hookPerformLongClickXY(api);
         hookActivityOnResume(api);
+        hookActivityDispatchTouchEvent(api);
         hookViewSetVisibility(api);
     }
 
@@ -65,7 +75,7 @@ public final class SettingsHookInstaller {
                             View view = (View) chain.getThisObject();
                             if (RowKeyResolver.isSettingsRowCandidate(view)) {
                                 boolean hasListener = chain.getArg(0) != null;
-                                view.setLongClickable(view.isClickable() && hasListener);
+                                syncLongClickable(view, view.isClickable() && hasListener);
                             }
                             return result;
                         });
@@ -80,8 +90,8 @@ public final class SettingsHookInstaller {
                             Object result = chain.proceed();
                             View view = (View) chain.getThisObject();
                             if (RowKeyResolver.isSettingsRowCandidate(view)) {
-                                view.setLongClickable(
-                                        view.isClickable() && view.hasOnClickListeners());
+                                syncLongClickable(
+                                        view, view.isClickable() && view.hasOnClickListeners());
                             }
                             return result;
                         });
@@ -170,6 +180,7 @@ public final class SettingsHookInstaller {
         }
 
         PasswordStore store = getStore(activity);
+        rowView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         if (store.isLocked(rowKey)) {
             PasswordDialogs.showDeletePasswordDialog(activity, rowTitle, rowKey, store);
         } else {
@@ -187,15 +198,29 @@ public final class SettingsHookInstaller {
                             Object result = chain.proceed();
                             Activity activity = (Activity) chain.getThisObject();
                             if (RowKeyResolver.isSettingsActivity(activity)) {
-                                hideSearchSettingsField(activity);
-                                View decor = activity.getWindow() != null
-                                        ? activity.getWindow().getDecorView()
-                                        : null;
-                                if (decor != null) {
-                                    decor.post(() -> hideSearchSettingsField(activity));
-                                }
+                                attachDecorObserverIfNeeded(activity);
+                                syncSettingsUi(activity);
                             }
                             return result;
+                        });
+    }
+
+    private static void hookActivityDispatchTouchEvent(XposedInterface api)
+            throws NoSuchMethodException {
+        Method m = Activity.class.getDeclaredMethod("dispatchTouchEvent", MotionEvent.class);
+        api.hook(m)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(
+                        chain -> {
+                            Activity activity = (Activity) chain.getThisObject();
+                            MotionEvent event = (MotionEvent) chain.getArg(0);
+                            if (event != null
+                                    && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                                    && RowKeyResolver.isSettingsActivity(activity)) {
+                                attachDecorObserverIfNeeded(activity);
+                                syncSettingsUi(activity);
+                            }
+                            return chain.proceed();
                         });
     }
 
@@ -216,64 +241,209 @@ public final class SettingsHookInstaller {
                         });
     }
 
+    private static void attachDecorObserverIfNeeded(Activity activity) {
+        View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        if (!(decor instanceof ViewGroup) || !OBSERVED_DECOR_VIEWS.add(decor)) {
+            return;
+        }
+        WeakReference<Activity> activityRef = new WeakReference<>(activity);
+        ViewTreeObserver.OnGlobalLayoutListener listener =
+                () -> {
+                    Activity act = activityRef.get();
+                    if (act != null && !act.isFinishing() && !act.isDestroyed()) {
+                        syncSettingsUi(act);
+                    }
+                };
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+    }
+
+    public static void syncSettingsUi(Activity activity) {
+        hideSearchSettingsField(activity);
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        if (decor instanceof ViewGroup) {
+            syncPreferenceRowsLongClickable((ViewGroup) decor);
+        }
+    }
+
+    private static void syncPreferenceRowsLongClickable(ViewGroup root) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (RowKeyResolver.isPreferenceRow(child)) {
+                syncLongClickable(child, true);
+            } else {
+                if (RowKeyResolver.hasSingleTitleView(child)
+                        && !child.isClickable()
+                        && child.isLongClickable()) {
+                    syncLongClickable(child, false);
+                }
+                if (child instanceof ViewGroup) {
+                    syncPreferenceRowsLongClickable((ViewGroup) child);
+                }
+            }
+        }
+    }
+
+    private static void syncLongClickable(View view, boolean shouldLongClick) {
+        if (view.isLongClickable() != shouldLongClick) {
+            view.setLongClickable(shouldLongClick);
+        }
+    }
+
     /**
-     * Hides Brave's Settings search bar (`search_box` inside AppBarLayout and
-     * `search_query_container` inside Toolbar) so locked submenus cannot be bypassed via Settings
-     * Search and the app bar collapses cleanly.
+     * Hides all Brave/Chromium Settings search entry points without relying on R8-obfuscated
+     * AppBarLayout/Toolbar/RecyclerView class names or stripped resource entry names:
+     * 1. {@code settings_search_query.xml} ({@code search_query_container} in Toolbar)
+     * 2. {@code settings_search_box.xml} ({@code search_box} in AppBarLayout / Toolbar)
+     * 3. {@code settings_search_header_preference.xml} (collapsible search pill row in MainSettings)
+     * 4. {@code settings_search_lens_button.xml} (Toolbar lens icon button)
      */
     public static void hideSearchSettingsField(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             return;
         }
         View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
-        if (decor instanceof ViewGroup) {
-            scanAndHideSearchViews((ViewGroup) decor);
+        if (!(decor instanceof ViewGroup)) {
+            return;
         }
+        ViewGroup root = (ViewGroup) decor;
+        String searchHint = findAndHideQueryContainer(root, false);
+        scanAndHideSearchControls(root, searchHint);
     }
 
-    private static void scanAndHideSearchViews(ViewGroup root) {
-        String className = root.getClass().getName();
-        if (APP_BAR_LAYOUT_CLASS.equals(className)) {
-            for (int i = 0; i < root.getChildCount(); i++) {
-                View child = root.getChildAt(i);
-                if (!TOOLBAR_CLASS.equals(child.getClass().getName())) {
-                    markAndHide(child);
+    private static String findAndHideQueryContainer(ViewGroup group, boolean insideListContainer) {
+        boolean inList = insideListContainer || group.getId() == ANDROID_LIST_CONTAINER_ID;
+        if (!inList && isSearchQueryContainer(group)) {
+            EditText queryEdit = findDirectEditText(group);
+            String hint = null;
+            if (queryEdit != null && queryEdit.getHint() != null) {
+                String trimmed = queryEdit.getHint().toString().trim();
+                if (!trimmed.isEmpty()) {
+                    hint = trimmed;
                 }
             }
-        } else if (TOOLBAR_CLASS.equals(className)) {
-            for (int i = 0; i < root.getChildCount(); i++) {
-                View child = root.getChildAt(i);
-                if (containsEditText(child)) {
-                    markAndHide(child);
-                }
-            }
+            collapseAndHide(group);
+            return hint;
         }
 
-        for (int i = 0; i < root.getChildCount(); i++) {
-            View child = root.getChildAt(i);
+        String foundHint = null;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
             if (child instanceof ViewGroup) {
-                scanAndHideSearchViews((ViewGroup) child);
+                String h = findAndHideQueryContainer((ViewGroup) child, inList);
+                if (h != null && foundHint == null) {
+                    foundHint = h;
+                }
+            }
+        }
+        return foundHint;
+    }
+
+    private static boolean isSearchQueryContainer(ViewGroup group) {
+        if (!(group instanceof LinearLayout) || group.getChildCount() != 3) {
+            return false;
+        }
+        // Matches Chromium's settings_search_query.xml:
+        // [ImageView(back_arrow_icon), EditText(search_query), ImageView(clear_text)]
+        return group.getChildAt(0) instanceof ImageView
+                && group.getChildAt(1) instanceof EditText
+                && group.getChildAt(2) instanceof ImageView;
+    }
+
+    private static EditText findDirectEditText(ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof EditText) {
+                return (EditText) child;
+            }
+        }
+        return null;
+    }
+
+    private static void scanAndHideSearchControls(ViewGroup group, String searchHint) {
+        if (isSearchPillBox(group, searchHint)) {
+            collapseAndHide(group);
+            if (group.getParent() instanceof FrameLayout) {
+                FrameLayout wrapper = (FrameLayout) group.getParent();
+                if (wrapper.getChildCount() == 1 && wrapper.getId() != android.R.id.content) {
+                    collapseAndHide(wrapper);
+                }
+            }
+            return;
+        }
+
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child instanceof ImageView && !(child instanceof ViewGroup)) {
+                if (searchHint != null && hasMatchingDescription(child, searchHint)) {
+                    collapseAndHide(child);
+                }
+            } else if (child instanceof ViewGroup) {
+                scanAndHideSearchControls((ViewGroup) child, searchHint);
             }
         }
     }
 
-    private static boolean containsEditText(View view) {
-        if (view instanceof EditText) {
+    private static boolean isSearchPillBox(ViewGroup group, String searchHint) {
+        if (!(group instanceof LinearLayout) || group.getChildCount() != 2) {
+            return false;
+        }
+        View first = group.getChildAt(0);
+        View second = group.getChildAt(1);
+        if (!(first instanceof ImageView)
+                || !(second instanceof TextView)
+                || second instanceof EditText) {
+            return false;
+        }
+        if (first.getId() == android.R.id.icon
+                || second.getId() == android.R.id.title
+                || second.getId() == android.R.id.summary) {
+            return false;
+        }
+        CharSequence labelChars = ((TextView) second).getText();
+        if (labelChars == null) {
+            return false;
+        }
+        String label = labelChars.toString().trim();
+        if (label.isEmpty()) {
+            return false;
+        }
+        if (searchHint != null && searchHint.equals(label)) {
             return true;
         }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                if (containsEditText(group.getChildAt(i))) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return hasMatchingDescription(first, label);
     }
 
-    private static void markAndHide(View view) {
+    private static boolean hasMatchingDescription(View view, String expected) {
+        CharSequence desc = view.getContentDescription();
+        return desc != null && expected.equals(desc.toString().trim());
+    }
+
+    private static void collapseAndHide(View view) {
         HIDDEN_SEARCH_VIEWS.add(view);
+        if (view.isClickable()) {
+            view.setClickable(false);
+        }
+        if (view.isFocusable()) {
+            view.setFocusable(false);
+        }
+        if (view.getPaddingLeft() != 0
+                || view.getPaddingTop() != 0
+                || view.getPaddingRight() != 0
+                || view.getPaddingBottom() != 0) {
+            view.setPadding(0, 0, 0, 0);
+        }
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp != null && (lp.height != 0 || lp.width != 0)) {
+            lp.width = 0;
+            lp.height = 0;
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).setMargins(0, 0, 0, 0);
+            }
+            view.setLayoutParams(lp);
+        }
         if (view.getVisibility() != View.GONE) {
             view.setVisibility(View.GONE);
         }

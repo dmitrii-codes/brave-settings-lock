@@ -94,10 +94,15 @@ public final class PasswordStore {
     private static byte[] deriveKey(char[] password, byte[] salt) {
         PBEKeySpec spec = new PBEKeySpec(password, salt, ITERATIONS, KEY_LENGTH_BITS);
         try {
-            SecretKeyFactory factory = SecretKeyFactory.getInstance(ALGORITHM);
+            SecretKeyFactory factory;
+            try {
+                factory = SecretKeyFactory.getInstance(ALGORITHM);
+            } catch (GeneralSecurityException fallback) {
+                factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1");
+            }
             return factory.generateSecret(spec).getEncoded();
         } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
+            throw new IllegalStateException("PBKDF2 unavailable", e);
         } finally {
             spec.clearPassword();
         }

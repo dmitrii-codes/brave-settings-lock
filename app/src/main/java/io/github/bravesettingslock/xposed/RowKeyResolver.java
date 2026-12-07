@@ -9,15 +9,14 @@ import android.view.ViewParent;
 import android.widget.TextView;
 
 /**
- * Resolves Brave Settings activities, RecyclerView preference rows, and stable per-screen keys.
+ * Resolves Brave Settings activities, preference rows, and stable per-screen keys using only
+ * Android framework APIs and IDs so Chromium R8 class/resource obfuscation cannot break matching.
  */
 public final class RowKeyResolver {
     private static final String BRAVE_SETTINGS_ACTIVITY =
             "org.chromium.chrome.browser.settings.BraveSettingsActivity";
     private static final String CHROME_SETTINGS_ACTIVITY =
             "org.chromium.chrome.browser.settings.SettingsActivity";
-    private static final String RECYCLER_VIEW_CLASS =
-            "androidx.recyclerview.widget.RecyclerView";
     private static final String EXTRA_SHOW_FRAGMENT = "show_fragment";
     private static final String ROOT_SCREEN_ID = "MainSettings";
 
@@ -27,8 +26,20 @@ public final class RowKeyResolver {
         if (view == null) {
             return null;
         }
-        Context ctx = view.getContext();
-        while (ctx instanceof ContextWrapper) {
+        Activity activity = findActivityFromContext(view.getContext());
+        if (activity != null) {
+            return activity;
+        }
+        View root = view.getRootView();
+        if (root != null && root != view) {
+            return findActivityFromContext(root.getContext());
+        }
+        return null;
+    }
+
+    private static Activity findActivityFromContext(Context ctx) {
+        int depth = 0;
+        while (ctx instanceof ContextWrapper && depth++ < 16) {
             if (ctx instanceof Activity) {
                 return (Activity) ctx;
             }
@@ -43,19 +54,10 @@ public final class RowKeyResolver {
         }
         for (Class<?> cls = activity.getClass(); cls != null; cls = cls.getSuperclass()) {
             String name = cls.getName();
-            if (BRAVE_SETTINGS_ACTIVITY.equals(name) || CHROME_SETTINGS_ACTIVITY.equals(name)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static boolean isRecyclerView(Object obj) {
-        if (obj == null) {
-            return false;
-        }
-        for (Class<?> cls = obj.getClass(); cls != null; cls = cls.getSuperclass()) {
-            if (RECYCLER_VIEW_CLASS.equals(cls.getName())) {
+            if (BRAVE_SETTINGS_ACTIVITY.equals(name)
+                    || CHROME_SETTINGS_ACTIVITY.equals(name)
+                    || name.endsWith(".BraveSettingsActivity")
+                    || name.endsWith(".SettingsActivity")) {
                 return true;
             }
         }
@@ -63,26 +65,70 @@ public final class RowKeyResolver {
     }
 
     /**
-     * Walks up from {@code view} to find the direct child of a {@code RecyclerView} that
-     * represents a preference row.
+     * Returns true when {@code view} contains exactly one {@code @android:id/title} TextView,
+     * distinguishing an individual preference row from multi-row containers or non-preference UI.
+     */
+    public static boolean hasSingleTitleView(View view) {
+        return countTitleViews(view, 0) == 1;
+    }
+
+    private static int countTitleViews(View view, int countSoFar) {
+        if (view == null || countSoFar > 1) {
+            return countSoFar;
+        }
+        int count = countSoFar;
+        if (view instanceof TextView && view.getId() == android.R.id.title) {
+            count++;
+            if (count > 1) {
+                return count;
+            }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                count = countTitleViews(group.getChildAt(i), count);
+                if (count > 1) {
+                    return count;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Returns true if {@code view} is a selectable preference row (clickable with an active click
+     * listener and a single {@code @android:id/title} label). Non-selectable PreferenceCategory
+     * headers have {@code isClickable() == false} and are excluded.
+     */
+    public static boolean isPreferenceRow(View view) {
+        return view != null
+                && view.isClickable()
+                && view.hasOnClickListeners()
+                && hasSingleTitleView(view);
+    }
+
+    /**
+     * Walks up from {@code view} to find the enclosing selectable preference row without relying
+     * on obfuscated AndroidX RecyclerView class names.
      */
     public static View findSettingsRow(View view) {
         View current = view;
-        while (current != null) {
-            ViewParent parent = current.getParent();
-            if (isRecyclerView(parent)) {
-                return current;
+        View matched = null;
+        while (current != null && current.getId() != android.R.id.content) {
+            if (isPreferenceRow(current)) {
+                matched = current;
             }
+            ViewParent parent = current.getParent();
             if (!(parent instanceof View)) {
-                return null;
+                break;
             }
             current = (View) parent;
         }
-        return null;
+        return matched;
     }
 
     /**
-     * Fast check used when binding click listeners to avoid scanning unrelated views.
+     * Fast check used when binding click listeners (before title text may be populated).
      */
     public static boolean isSettingsRowCandidate(View view) {
         if (view == null) {
@@ -92,7 +138,7 @@ public final class RowKeyResolver {
         if (!isSettingsActivity(activity)) {
             return false;
         }
-        return extractTitle(view) != null;
+        return hasSingleTitleView(view);
     }
 
     public static String extractTitle(View rowView) {
@@ -121,6 +167,10 @@ public final class RowKeyResolver {
             if (fragment != null && !fragment.trim().isEmpty()) {
                 return fragment.trim();
             }
+        }
+        CharSequence activityTitle = activity.getTitle();
+        if (activityTitle != null && !activityTitle.toString().trim().isEmpty()) {
+            return activityTitle.toString().trim();
         }
         return ROOT_SCREEN_ID;
     }

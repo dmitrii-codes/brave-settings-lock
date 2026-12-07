@@ -2,9 +2,6 @@ package io.github.bravesettingslock.xposed;
 
 import android.util.Log;
 
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedModule;
@@ -17,21 +14,21 @@ import io.github.libxposed.api.XposedModuleInterface;
 public final class SettingsLockModule extends XposedModule {
     private static final String TAG = "BraveSettingsLock";
 
-    private static final Set<String> SUPPORTED_PACKAGES =
-            new HashSet<>(
-                    Arrays.asList(
-                            "com.brave.browser",
-                            "com.brave.browser_beta",
-                            "com.brave.browser_nightly",
-                            "com.brave.browser_dev",
-                            "com.brave.browser_default"));
-
     private static final AtomicBoolean HOOKS_INSTALLED = new AtomicBoolean(false);
     private volatile String processName;
 
+    public SettingsLockModule() {}
+
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
+        if (param.isSystemServer()) {
+            return;
+        }
         processName = param.getProcessName();
+        if (processName != null && processName.contains(":")) {
+            return;
+        }
+        installHooksIfNeeded("onModuleLoaded(" + processName + ")");
     }
 
     @Override
@@ -39,22 +36,25 @@ public final class SettingsLockModule extends XposedModule {
         if (!param.isFirstPackage()) {
             return;
         }
-        String pkg = param.getPackageName();
-        if (!SUPPORTED_PACKAGES.contains(pkg)) {
-            return;
-        }
         if (processName != null && processName.contains(":")) {
             return;
         }
+        installHooksIfNeeded("onPackageReady(" + param.getPackageName() + ")");
+    }
+
+    private void installHooksIfNeeded(String trigger) {
         if (!HOOKS_INSTALLED.compareAndSet(false, true)) {
             return;
         }
         try {
             SettingsHookInstaller.install(this);
-            Log.i(TAG, "Installed Settings lock hooks for " + pkg + " (process=" + processName + ")");
+            String msg = "Installed Brave Settings Lock hooks via " + trigger;
+            log(Log.INFO, TAG, msg);
+            Log.i(TAG, msg);
         } catch (Throwable t) {
             HOOKS_INSTALLED.set(false);
-            Log.e(TAG, "Failed to install Settings lock hooks for " + pkg, t);
+            log(Log.ERROR, TAG, "Failed to install Brave Settings Lock hooks via " + trigger, t);
+            Log.e(TAG, "Failed to install Brave Settings Lock hooks via " + trigger, t);
         }
     }
 }
