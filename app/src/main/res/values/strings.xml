@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Brave Settings Lock</string>
+    <string name="module_description">Lock any Brave Android settings item behind a password via long-press.</string>
+</resources>

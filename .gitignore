@@ -1,0 +1,28 @@
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Keystores & secrets
+*.jks
+*.keystore
+signing.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Logs & temp
+*.log
+/tmp/
+__pycache__/
+*.pyc
+.notes/

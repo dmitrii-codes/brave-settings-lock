@@ -1,0 +1,81 @@
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+android {
+    namespace 'io.github.bravesettingslock'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.bravesettingslock"
+        minSdk 27
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    def releaseKeystore = System.getenv("KEYSTORE_PATH")
+    def releaseSigningReady = releaseKeystore && System.getenv("KEYSTORE_PASSWORD") \
+            && System.getenv("KEY_ALIAS") && System.getenv("KEY_PASSWORD")
+    if (System.getenv("REQUIRE_SIGNING") == "true" && !releaseSigningReady) {
+        throw new GradleException("Release signing required but KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is not set.")
+    }
+
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
+        }
+        release {
+            signingConfig releaseSigningReady ? signingConfigs.release : signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            maxHeapSize = '1536m'
+        }
+    }
+
+    packaging {
+        resources {
+            merges += 'META-INF/xposed/*'
+        }
+    }
+}
+
+dependencies {
+    compileOnly libs.libxposed.api
+
+    testImplementation libs.junit
+    testImplementation libs.robolectric
+    testImplementation libs.androidx.test.core
+    testImplementation libs.androidx.recyclerview
+    testImplementation libs.androidx.appcompat
+    testImplementation libs.google.material
+    testImplementation libs.libxposed.api
+}

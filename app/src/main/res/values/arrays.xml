@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="brave_packages">
+        <item>com.brave.browser</item>
+        <item>com.brave.browser_beta</item>
+        <item>com.brave.browser_nightly</item>
+        <item>com.brave.browser_dev</item>
+        <item>com.brave.browser_default</item>
+    </string-array>
+</resources>
