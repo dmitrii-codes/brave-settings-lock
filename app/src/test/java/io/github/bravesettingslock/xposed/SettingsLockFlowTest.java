@@ -28,6 +28,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -78,7 +79,6 @@ public class SettingsLockFlowTest {
     @Test
     public void hideSearchSettingsField_hidesSearchBoxAndQueryContainerOnly() {
         Activity activity = Robolectric.buildActivity(Activity.class).create().get();
-        activity.setTheme(androidx.appcompat.R.style.Theme_AppCompat_Light_NoActionBar);
 
         FrameLayout root = new FrameLayout(activity);
         AppBarLayout appBar = new AppBarLayout(activity);
@@ -108,6 +108,7 @@ public class SettingsLockFlowTest {
 
         // 1. Create password
         PasswordDialogs.showCreatePasswordDialog(activity, rowTitle, rowKey, store);
+        ShadowLooper.idleMainLooper();
         AlertDialog createDialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(createDialog);
         assertTrue(createDialog.isShowing());
@@ -115,6 +116,7 @@ public class SettingsLockFlowTest {
         assertNotNull(createInput);
         createInput.setText("pass123");
         createDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertFalse(createDialog.isShowing());
         assertTrue(store.isLocked(rowKey));
 
@@ -122,34 +124,40 @@ public class SettingsLockFlowTest {
         AtomicBoolean navigated = new AtomicBoolean(false);
         PasswordDialogs.showUnlockToNavigateDialog(
                 activity, rowTitle, rowKey, store, () -> navigated.set(true));
+        ShadowLooper.idleMainLooper();
         AlertDialog unlockDialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(unlockDialog);
         EditText unlockInput = findFirstEditText(unlockDialog);
         assertNotNull(unlockInput);
         unlockInput.setText("bad");
         unlockDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertTrue(unlockDialog.isShowing());
         assertFalse(navigated.get());
 
         unlockInput.setText("pass123");
         unlockDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertFalse(unlockDialog.isShowing());
         assertTrue(navigated.get());
         assertTrue(store.isLocked(rowKey));
 
         // 3. Delete password (unlock forever)
         PasswordDialogs.showDeletePasswordDialog(activity, rowTitle, rowKey, store);
+        ShadowLooper.idleMainLooper();
         AlertDialog deleteDialog = ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(deleteDialog);
         EditText deleteInput = findFirstEditText(deleteDialog);
         assertNotNull(deleteInput);
         deleteInput.setText("bad");
         deleteDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertTrue(deleteDialog.isShowing());
         assertTrue(store.isLocked(rowKey));
 
         deleteInput.setText("pass123");
         deleteDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
         assertFalse(deleteDialog.isShowing());
         assertFalse(store.isLocked(rowKey));
     }
