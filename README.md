@@ -7,6 +7,10 @@ Works on both:
 - **[Vector](https://github.com/JingMatrix/Vector)** (rooted devices via Magisk / KernelSU + Zygisk)
 - **[LSPatch](https://github.com/JingMatrix/LSPatch)** (non-root devices via Manager mode or Integrated APK patching)
 
+<p align="center">
+  <img src="assets/demo.gif" width="280" alt="Brave Settings Lock Demo" />
+</p>
+
 ## Behavior
 
 - **No launcher icon & stealth UI**: Locked rows look identical to unlocked rows.
@@ -43,7 +47,7 @@ Passwords are hashed per item with **PBKDF2-HMAC-SHA256** (16,384 iterations, ra
 ```bash
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug assembleRelease
-python3 scripts/check_api102_apk.py app/build/outputs/apk/debug/app-debug.apk
+python3 scripts/check_api102_apk.py app/build/outputs/apk/debug/brave-settings-lock-v1.0.0-debug.apk
 ```
 
 ## License

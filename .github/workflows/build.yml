@@ -62,7 +62,8 @@ jobs:
 
       - name: Verify API 102 APK packaging
         run: |
-          python3 scripts/check_api102_apk.py app/build/outputs/apk/debug/app-debug.apk
+          debug_apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          python3 scripts/check_api102_apk.py "$debug_apk"
           release_apk=$(ls app/build/outputs/apk/release/*.apk | grep -v unsigned | head -1)
           python3 scripts/check_api102_apk.py "$release_apk"
 
@@ -74,7 +75,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: brave-settings-lock-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/*.apk
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4

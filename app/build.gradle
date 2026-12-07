@@ -12,6 +12,7 @@ android {
         targetSdk 35
         versionCode 1
         versionName "1.0.0"
+        base.archivesName = "brave-settings-lock-v${versionName}"
     }
 
     def releaseKeystore = System.getenv("KEYSTORE_PATH")
